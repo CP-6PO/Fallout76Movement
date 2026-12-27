@@ -1,0 +1,6 @@
+*.dll
+*.exe
+*.o
+*.log
+*.ba2
+*.converted

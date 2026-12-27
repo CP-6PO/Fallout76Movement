@@ -1,0 +1,35 @@
+FALLOUT 76 MOVEMENT - making the animations
+
+This mod uses Fallout 76's animations, which can't be shared. The converter makes
+them on your PC from your own copy. It takes a few seconds and changes neither game.
+
+You need Fallout 4 and Fallout 76 both installed. You only need Fallout 76 while
+converting; afterwards you can uninstall it.
+
+1. Install the whole mod first.
+2. Close Fallout 4.
+3. Open the installed mod's folder and run
+       Tools\Fallout 76 Movement Converter\Convert.exe
+     Mod Organizer 2: right-click the mod, "Open in Explorer".
+     Vortex or by hand: it's in Fallout 4\Data.
+   The converter finds both games by itself. If it can't, it asks for the folder.
+4. When it says "Done", start Fallout 4 as usual.
+
+Run it again after a mod update that asks for it, or after reinstalling the mod.
+
+WINDOWS SAYS IT'S AN UNKNOWN APP
+The program isn't signed, so Windows may warn you. The full source is on the mod's
+page if you'd rather check or build it yourself. It never uses the internet.
+
+IT DIDN'T WORK
+Let Steam verify both games (Properties > Installed Files), then try again. If it
+still fails, post the message it shows on the mod's page.
+
+WEAPON MODS WITH THEIR OWN ANIMATION LISTS (optional)
+From a command line:  Convert.exe --also "C:\path\to\TheMod - Main.ba2"
+Also available: --fo4 folder, --fo76 folder, --out mod folder, --quiet
+
+Please don't upload or share "Fallout76Movement - Main.ba2". It's made from
+Bethesda's animations.
+
+By darkfire14. Made with Claude. Includes miniz (MIT licence).
