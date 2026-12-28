@@ -1,4 +1,4 @@
-// Fallout 76 Movement 2.0 - an F4SE plugin for Fallout 4 1.11.240.
+// Fallout 76 Movement 2.1 - an F4SE plugin for Fallout 4 1.11.240.
 // Gives the player (and only the player) Fallout 76's movement speeds and eight-way holstered movement, and makes
 // jumping cost Action Points.
 // Nothing is saved. Found with the Fallout 4 decompilation (github.com/momusdigital/f4_decomp). Written with Claude.
@@ -19,7 +19,7 @@ struct VersionData {
     u8 reserved[512];
 };
 extern "C" __declspec(dllexport) VersionData F4SEPlugin_Version;
-VersionData F4SEPlugin_Version = {1, 200, "Fallout 76 Movement", "Made with Claude", 0, 0, {0x010B0F00, 0}, 0, 0, 0, {0}};
+VersionData F4SEPlugin_Version = {1, 210, "Fallout 76 Movement", "Made with Claude", 0, 0, {0x010B0F00, 0}, 0, 0, 0, {0}};
 struct F4SEInterface { u32 f4se, runtime, editor, isEditor; void* (*Query)(u32); u32 (*Handle)(); };
 struct Message { const char* sender; u32 type, len; void* data; };
 struct Messaging { u32 version; bool (*Register)(u32, const char*, void (*)(Message*)); };
@@ -45,7 +45,7 @@ extern "C" __declspec(dllexport) bool Converted()
     wchar_t* leaf = wcsrchr(p, L'\\'); if (!leaf) return false; ++leaf; size_t room = MAX_PATH + 64 - (leaf - p);
     wcsncpy(leaf, L"..\\..\\Fallout76Movement - Main.ba2", room); if (GetFileAttributesW(p) == INVALID_FILE_ATTRIBUTES) return false;
     wcsncpy(leaf, L"Fallout76Movement.converted", room); FILE* f = _wfopen(p, L"r"); int format = 0; if (f) { if (fscanf(f, "%d", &format) != 1) format = 0; fclose(f); }
-    return format == 1;                                     // the converter writes 1; it goes up when a new version needs new files
+    return format == 2;                                     // the converter writes 2; it goes up when a new version needs new files
 }
 
 struct Form { void* vtable; u8 pad08[8]; u32 flags, id; u8 pad18[2], type, pad1B[5]; };
@@ -148,32 +148,56 @@ extern "C" __declspec(dllexport) float TurnStep(float left, float seconds)
     float by = rate * seconds; if (by > size) by = size;
     return left < 0 ? -by : by;
 }
+// With the weapon away and the camera well round to the side or behind, Fallout 4's own turning animations do this better: a step
+// round into a walk or run, picked and corrected by the game to end at the right angle. It plays them when the way you want to
+// face is far from the way you face, which never happens in eight-way movement, so ask for one. If it has none, the turn below is used.
+static float Clock() { static u64 f; if (!f) QueryPerformanceFrequency((LARGE_INTEGER*)&f); u64 n; QueryPerformanceCounter((LARGE_INTEGER*)&n); return (float)((double)(n % (f * 3600)) / (double)f); }
+struct alignas(16) Input { float way[4], turn[4], speed, pad[3], face[4]; };    // where to go from the body, turning speed, speed, where to face
+static float* g_switch;                                     // the plugin file's own global: 1 keeps the game's turning animations away from the player
+static bool g_clips; static volatile bool g_ask, g_step;    // ask: this frame's walk could start with one; step: one is playing
+static float g_askFace, g_askWay, g_stepFrom, g_stepHeading, g_stepAt, g_stepEnd = -10;
+static bool (*Play)(u8* agent, bool playing, Input* before, Input* now, float angle, bool change);
+extern "C" __declspec(dllexport) bool OnPlay(u8* agent, bool playing, Input* before, Input* now, float angle, bool change)
+{
+    bool ask = g_ask; g_ask = false;
+    if (!ask || playing || !g_switch || now->speed < 5) return Play(agent, playing, before, now, angle, change);
+    Input in = *now; in.way[2] = g_askWay; in.face[2] = g_askFace; float from = Heading(Player());
+    *g_switch = 0; bool played = Play(agent, playing, before, &in, Wrap(g_askFace - from), true); *g_switch = 1;
+    if (!played) return false;
+    *(float*)(agent + 0x4C) = g_askFace;                    // the game turns on towards this while the animation plays
+    g_stepFrom = g_stepHeading = from; g_stepAt = Clock(); g_step = true; return true;
+}
 extern "C" __declspec(dllexport) void OnFaceCamera(void* actor, float by)
 {
     by = Wrap(by);
     if (!g_smooth || fabsf(by) < 0.01f || !Ours(actor)) { AddHeading(actor, by); return; }
     float t = Seconds(); if (t > 0.05f) t = t > 0.25f ? 1 / 60.f : 0.05f;
     float was = Heading(actor); AddHeading(actor, TurnStep(by, t)); float turned = Wrap(Heading(actor) - was);
-    if (fabsf(turned) < 1e-5f && t > 1e-4f) return;         // not allowed to turn right now: the game's own way
+    if (fabsf(turned) < 1e-5f && t > 1e-4f) {               // not allowed to turn right now
+        float over = Clock() - g_stepEnd; if (over >= 0 && over < 1) { g_left = by; g_turning = true; }     // the end of a turning animation: wait for it
+        return;                                             // otherwise the game's own way
+    }
     g_left = by - turned; g_turning = true; if (t > 1e-4f) g_rate = turned / t;
 }
 // While the body catches up, Fallout 76 already runs you to where the camera points: the legs go backwards, then sideways,
 // then forwards as the body comes round. Fallout 4 runs you where the body points, so turn that by the camera's angle
 // (the game does the same sum itself for actors that pivot to the camera).
 static void (*Controls)(void* self, u32 who, u8* out);
-static float Clock() { static u64 f; if (!f) QueryPerformanceFrequency((LARGE_INTEGER*)&f); u64 n; QueryPerformanceCounter((LARGE_INTEGER*)&n); return (float)((double)(n % (f * 3600)) / (double)f); }
 extern "C" __declspec(dllexport) void OnControls(void* self, u32 who, u8* out)
 {
     static bool fresh; static float since;                  // fresh: this walk started from standing, and the turn may not have begun yet
     Controls(self, who, out);
     void* p = Player(); u8* camera = *(u8**)At(0x1430e6e58), *state = camera ? *(u8**)(camera + 0x28) : 0;
     if (!p || !out || who != ((Form*)p)->id) return;
-    if (!(*(float*)(out + 0x20) > 0)) { fresh = true; since = -1; return; }
+    g_ask = false; float look = state ? *(float*)(state + 0xC0) : 0; Input* o = (Input*)out;
+    if (!(o->speed > 0)) { fresh = true; since = -1; g_step = false; return; }
+    if (g_step && state) { o->face[2] = Wrap(g_stepHeading + look); o->turn[2] = 0; fresh = false; since = Clock(); return; }
     if (since < 0) since = Clock();
     float gone = Clock() - since;
     if (g_catching || gone < 0 || gone > 0.15f) fresh = false;
     if (!state || *(u32*)(state + 0x20) != 8 || !state[0x128] || !(g_catching || fresh) || !g_smooth || !Ours(p)) return;
-    float* turn = (float*)(out + 8); *turn = Wrap(*turn + *(float*)(state + 0xC0));
+    if (fresh && g_clips && fabsf(look) > 0.87f && fabsf(o->way[2]) < 0.9f && ScreenSpace(p)) { g_ask = true; g_askFace = Wrap(Heading(p) + look); g_askWay = o->way[2]; }
+    o->way[2] = Wrap(o->way[2] + look);
 }
 // The lean into a turn follows how fast the body turns. The game leaves this turn out, and smooths over 1.5 seconds, which is
 // far too slow for it, so it's added after the smoothing.
@@ -203,7 +227,13 @@ static void MatchModel(u8* state)
 }
 extern "C" __declspec(dllexport) void OnFreeLook(u8* state, u8 want, u8 current)
 {
-    float* look = (float*)(state + 0xC0); bool compass = state[0x12F], free = state[0x128];
+    float* look = (float*)(state + 0xC0); bool compass = state[0x12F], free = state[0x128]; void* p = Player();
+    if (g_step && current && p) {                           // the animation turns the body: keep the camera where it is
+        float h = Heading(p), t = Clock() - g_stepAt; *look = Wrap(*look - Wrap(h - g_stepHeading)); g_stepHeading = h;
+        bool there = t > 0.1f && fabsf(*look) < 0.05f, stuck = t > 0.35f && fabsf(Wrap(h - g_stepFrom)) < 0.05f;
+        if (there || stuck || t < 0 || t > 1.8f || *(u32*)(state + 0x20) != 8 || !Ours(p)) { g_step = false; g_stepEnd = Clock(); }
+        else { g_turning = g_catching = false; g_rate = g_turnRate = 0; MatchModel(state); return; }      // the game would end free look now, as you're moving
+    }
     g_turning = false; g_rate = 0; FreeLook(state, want, current);
     if (current) { g_catching = g_turning; g_turnRate = g_rate; }
     if (g_turning) { *look = g_left; state[0x128] = 1; }
@@ -231,7 +261,6 @@ static float IniF(const char* key, float def)
     if (!GetPrivateProfileStringA("Main", key, "", b, sizeof b, p)) return def;
     char* e; float v = strtof(b, &e); return e == b || !(v >= 0 && v <= 1000) ? def : v;
 }
-static float* g_switch;                                     // the plugin file's own global, read by the turning animations
 static float* FindSwitch()
 {
     u8* handler = *(u8**)At(0x1430e7100); if (!handler) return 0;
@@ -252,7 +281,7 @@ extern "C" __declspec(dllexport) void OnMessage(Message* m)
     if ((m->type == 3 || m->type == 10) && GetMoveType) {   // the data has loaded, or a save has
         if (!g_switch) g_switch = FindSwitch();
         bool want = g_converted && Ini("bEightWay", 1), had = g_eight;
-        g_eight = want && g_switch; if (g_switch) *g_switch = want ? 1.0f : 0.0f;
+        g_step = g_ask = false; g_clips = Ini("bTurnAnimations", 1); g_eight = want && g_switch; if (g_switch) *g_switch = want ? 1.0f : 0.0f;
         if (m->type == 10 && want && !g_switch) Log("Fallout76Movement.esp isn't on, so holstered movement stays as Fallout 4's.");
         else if (g_eight && !had) Log("Eight-way movement with your weapon away is on.");
     }
@@ -344,6 +373,8 @@ extern "C" __declspec(dllexport) bool Setup(u8* game)
             if (!Slot(0x142569460, 0x140cc3c50, (void*)OnPollTurn)) Log("The turning speed isn't where it should be, so there's no lean into a turn from standing.");
         }
     }
+    if (!Calls(0x1403e71d2, 0x1403e7920)) Log("The turning animations aren't where they should be, so the plain turn is used.");
+    else { Play = (bool (*)(u8*, bool, Input*, Input*, float, bool))At(0x1403e7920); Redirect(0x1403e71d2, Bridge((void*)OnPlay)); }
     Log("Ready.");
     return true;
 }

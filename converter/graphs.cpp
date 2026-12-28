@@ -110,7 +110,8 @@ static Bytes movement(const Bytes& mt, const Bytes& melee)
         u32 o = 28736 + 0x58, old = g.global.at(o); need(g.name(old) == "MTLocomotionBlend_SM", "the movement state"); vector<u32> c; const pair<const char*, float> ways[] = {{"Right", -360.f}, {"None", 0.f}, {"Left", 360.f}};
         for (auto& w : ways) { u32 k = e.clip(CL, string("F76Move") + w.first, folder + "F76Lean" + w.first + ".hkt"); need(e.b[k + 0xbe] == 1, "a clip's mode"); e.b[k + 0xbe] = 0; c.push_back(e.child(CH, k, w.second)); }
         u32 v = e.bind(BB, var("TurnDeltaSmoothed")), l = e.blender(BL, "F76Move_LeanBlend", c, v, 0x10), add = e.child(CH, l, 1); set_at(e.b, add + 0x44, 0.f);
-        u32 base = e.child(CH, old, 1), layer = e.blender(BL, "F76Move_LeanLayer", {base, add}, 0, 0); e.repoint(o, old, selector("F76Lean_Selector", old, layer));
+        u32 base = e.child(CH, old, 1), layer = e.blender(BL, "F76Move_LeanLayer", {base, add}, 0, 1); set_at<short>(e.b, layer + 0x98, 0);     // pass on the movement's own footstep timing, for sprints and turning animations
+        e.repoint(o, old, selector("F76Lean_Selector", old, layer));
     }
     {   // sneaking: direction outside, speed inside, as in the melee graph
         const double q = 48.136 / 86.645; vector<u32> c; struct Pace { const char *tag, *more; double play, speed; }; const Pace paces[] = {{"SneakWalk", "Slow", q * .05, 5}, {"SneakWalk", "", q, 105.26}, {"SneakRun", "", 1, 222}};

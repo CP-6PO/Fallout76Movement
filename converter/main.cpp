@@ -11,7 +11,7 @@
 #endif
 
 static const char* const kArchive = "Fallout76Movement - Main.ba2";
-static const char* const kFormat = "1";                                         // the plugin checks this, so an old conversion isn't used with a new version
+static const char* const kFormat = "2";                                         // the plugin checks this, so an old conversion isn't used with a new version
 static bool g_ask = true;
 
 static void say(const string& s) { fwrite(s.data(), 1, s.size(), stdout); fputc('\n', stdout); fflush(stdout); }
